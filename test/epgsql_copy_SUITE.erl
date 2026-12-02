@@ -13,7 +13,8 @@
     from_stdin_binary/1,
     from_stdin_io_apis/1,
     from_stdin_with_terminator/1,
-    from_stdin_corrupt_data/1
+    from_stdin_corrupt_data/1,
+    from_stdin_rejected/1
 ]).
 
 init_per_suite(Config) ->
@@ -29,7 +30,8 @@ all() ->
      from_stdin_binary,
      from_stdin_io_apis,
      from_stdin_with_terminator,
-     from_stdin_corrupt_data
+     from_stdin_corrupt_data,
+     from_stdin_rejected
     ].
 
 %% @doc Test that COPY in text format works
@@ -352,4 +354,29 @@ from_stdin_corrupt_data(Config) ->
                 ?assertMatch(
                    {ok, _, [{1}]},
                    Module:equery(C, "SELECT 1", []))
+        end).
+
+%% @doc Test that a COPY the server rejects before copy mode starts returns
+%% the error and leaves the connection usable, in and out of a transaction
+from_stdin_rejected(Config) ->
+    Module = ?config(module, Config),
+    epgsql_ct:with_connection(
+        Config,
+        fun(C) ->
+                ?assertMatch(
+                   {error, #error{codename = undefined_table}},
+                   Module:copy_from_stdin(
+                     C, "COPY no_such_table (id) FROM STDIN WITH (FORMAT text)")),
+                ?assertMatch({ok, _, [{1}]}, Module:equery(C, "SELECT 1", [])),
+                %% In a transaction, the error aborts it, and ROLLBACK ends it
+                ?assertMatch({ok, [], []}, Module:squery(C, "BEGIN")),
+                ?assertMatch(
+                   {error, #error{codename = undefined_table}},
+                   Module:copy_from_stdin(
+                     C, "COPY no_such_table (id) FROM STDIN WITH (FORMAT csv)")),
+                ?assertMatch(
+                   {error, #error{codename = in_failed_sql_transaction}},
+                   Module:equery(C, "SELECT 1", [])),
+                ?assertMatch({ok, [], []}, Module:squery(C, "ROLLBACK")),
+                ?assertMatch({ok, _, [{1}]}, Module:equery(C, "SELECT 1", []))
         end).

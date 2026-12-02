@@ -22,7 +22,7 @@
 %%%
 %%% ```
 %%% > SQuery COPY ... FROM STDIN ...
-%%% < CopyInResponse
+%%% < CopyInResponse | (ErrorResponse, ReadyForQuery)
 %%% > CopyData*            -- implemented in io protocol, not here
 %%% > CopyDone | CopyFail  -- implemented in epgsql_cmd_copy_done
 %%% < CommandComplete      -- implemented in epgsql_cmd_copy_done
@@ -67,9 +67,15 @@ handle_message(?COPY_IN_RESPONSE, <<BinOrText, NumColumns:?int16, Formats/binary
     Sock1 = epgsql_sock:set_attr(subproto_state, CopyState, Sock),
     Res = {ok, ColumnFormats},
     {finish, Res, Res, epgsql_sock:set_packet_handler(on_copy_from_stdin, Sock1)};
-handle_message(?ERROR, Error, _Sock, _State) ->
+handle_message(?ERROR, Error, Sock, St) ->
+    %% `COPY' was sent as a simple query, so the server follows the error with
+    %% ReadyForQuery, which still belongs to this command, and no `Sync' is
+    %% needed.
     Result = {error, Error},
-    {sync_required, Result};
+    {add_result, Result, Result, Sock, St};
+handle_message(?READY_FOR_QUERY, _Status, Sock, _St) ->
+    [Result] = epgsql_sock:get_results(Sock),
+    {finish, Result, done, Sock};
 handle_message(_, _, _, _) ->
     unknown.
 
